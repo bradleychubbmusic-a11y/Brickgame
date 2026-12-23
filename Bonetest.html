@@ -73,12 +73,12 @@ function build(n,slot){const c=n.c;c.reset();n.slot=slot;const bit=16<<slot;
   const col=world.createCollider(RAPIER.ColliderDesc.capsule(Math.max(len/2-r,.02),r).setTranslation(d.x*len/2,d.y*len/2,d.z*len/2).setRotation(Q().setFromUnitVectors(UP,d)).setMass(kg).setFriction(.8).setCollisionGroups(groups(bit,65535&~bit)),body);
   return{body,col,at,tip:d.clone().multiplyScalar(len),bq:c.B[a].getWorldQuaternion(Q()),v:0}});n.parts.forEach((p,i)=>owner.set(p.col.handle,{n,i}))}
 function follow(n){n.parts.forEach((p,i)=>{const bone=n.c.B[SEG[i][0]];p.body.setNextKinematicTranslation(n.c.wp(SEG[i][0]));p.body.setNextKinematicRotation(bone.getWorldQuaternion(Q()).multiply(p.bq.clone().invert()))})}
-function ragdoll(n){if(n.rag)return n.rag;const joints=[];n.parts.forEach((p,i)=>{p.body.setBodyType(RAPIER.RigidBodyType.Dynamic,true);p.body.setAngularDamping(n.broken[SEG[i][5]]?.3:3);p.v=0});
+function ragdoll(n){if(n.rag)return n.rag;const joints=[];n.parts.forEach((p,i)=>{p.body.setBodyType(RAPIER.RigidBodyType.Dynamic,true);p.body.setLinearDamping(.15);p.body.setAngularDamping(n.broken[SEG[i][5]]?1.5:3);p.v=0});
  SEG.forEach((sg,i)=>{const par=sg[4];if(par<0)return;const P=n.parts[par],p=n.parts[i],a1=p.at.clone().sub(P.at),h=Array.isArray(sg[6])&&!n.broken[sg[5]]&&sg[6];
   const j=world.createImpulseJoint(h?RAPIER.JointData.revolute(a1,V(),h[0]=='x'?V(1,0,0):UP):RAPIER.JointData.spherical(a1,V()),P.body,p.body,true);j.setContactsEnabled(false);if(h)j.setLimits(h[1],h[2]);joints.push(j)});
- return n.rag={parts:n.parts,joints,t:0}}
+ return n.rag={parts:n.parts,joints,t:0,still:0,sleeping:false}}
 function unrag(n){hands.forEach(h=>{if(h.hold?.n===n)release(h)});n.rag.joints.forEach(j=>world.removeImpulseJoint(j,true));n.parts.forEach(p=>p.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased,true));n.rag=null}
-function limits(){for(const n of npcs){if(!n.rag)continue;SEG.forEach((sg,i)=>{if(sg[4]<0||n.broken[sg[5]])return;const P=n.parts[sg[4]].body,b=n.parts[i].body,w=V().copy(b.angvel()).sub(P.angvel()).multiplyScalar(-sg[3]*.0012);
+function limits(){for(const n of npcs){if(!n.rag||n.rag.sleeping)continue;SEG.forEach((sg,i)=>{if(sg[4]<0||n.broken[sg[5]])return;const P=n.parts[sg[4]].body,b=n.parts[i].body,w=V().copy(b.angvel()).sub(P.angvel()).multiplyScalar(-sg[3]*.0012);
   if(n.hp>0&&sg[5][1]!='a'){const r=Q().copy(b.rotation()).multiply(Q().copy(P.rotation()).invert());if(r.w<0){r.x*=-1;r.y*=-1;r.z*=-1}w.addScaledVector(r,-sg[3]*.006)}b.applyTorqueImpulse(w,true);P.applyTorqueImpulse(w.clone().negate(),true)});
  SEG.forEach((sg,i)=>{const max=sg[6];if(typeof max!='number'||n.broken[sg[5]])return;const P=n.parts[sg[4]].body,b=n.parts[i].body,pq=Q().copy(P.rotation()),r=pq.clone().invert().multiply(Q().copy(b.rotation()));if(r.w<0){r.x*=-1;r.y*=-1;r.z*=-1;r.w*=-1}
   const ang=2*Math.acos(Math.min(1,r.w));if(ang<=max)return;const t=V(r.x,r.y,r.z).normalize().applyQuaternion(pq).multiplyScalar((ang-max)*SEG[i][3]*.015);b.applyTorqueImpulse(t.clone().negate(),true);P.applyTorqueImpulse(t,true)});
@@ -138,6 +138,8 @@ function think(n,dt,head){const c=n.c,p=c.g.position,to=V(head.x-p.x,0,head.z-p.
  if(n.atk>0){n.atk-=dt;if(n.atk<ATTACK_HIT&&!n.hit){n.hit=true;if(d<1.25&&level&&!(n.broken.la&&n.broken.ra)){flash.material.opacity=.45;health-=n.zombie?15:10;hurtAt=now();play('pain');vel.addScaledVector(to,2);hands.forEach(h=>buzz(h,.8,120))}}}
  animate(n,speed,dt)}
 function updateNpcs(dt,head){for(const n of npcs){if(n.rag){const r=n.rag,t=r.parts[0].body;r.t+=dt;n.ko-=dt;poseRag(n);
+   if(r.sleeping&&n.parts.some(p=>!p.body.isSleeping())){r.sleeping=false;r.still=0;n.parts.forEach(p=>p.body.wakeUp())}
+   if(!r.sleeping&&!hands.some(h=>h.hold?.n===n)){const calm=n.parts.every(p=>V().copy(p.body.linvel()).length()<.12&&V().copy(p.body.angvel()).length()<.3);r.still=calm?r.still+dt:0;if(r.still>.65){n.parts.forEach(p=>{p.body.setLinvel(V(),false);p.body.setAngvel(V(),false);p.body.sleep()});r.sleeping=true}}
    if(n.hp>0&&n.ko<0&&legs(n)<2&&r.t>2.5&&V().copy(t.linvel()).length()<.3&&!hands.some(h=>h.hold?.n===n)){const at=V().copy(t.translation()),g=n.c.g;n.from=Object.values(n.c.B).map(b=>b.getWorldQuaternion(Q()));n.low=n.c.wp('Hips').y;unrag(n);g.position.set(at.x,ground(at.x,at.z,at.y),at.z);n.low-=g.position.y;n.blend=1}}
   else{if(n.blend>0){n.blend-=dt/1.2;animate(n,0,0);const k=clamp(n.blend,0,1),c=n.c;Object.values(c.B).forEach((b,i)=>setWorldQ(b,b.getWorldQuaternion(Q()).slerp(n.from[i],k*k)));c.B.Hips.position.copy(c.B.Hips.parent.worldToLocal(c.wp('Hips').setY(c.g.position.y+THREE.MathUtils.lerp(c.hipY,n.low,k*k))))}
    else think(n,dt,head);follow(n)}}}
@@ -154,16 +156,16 @@ function pull(h){const hit=world.castRay(new RAPIER.Ray(h.target,V(0,0,-1).apply
 function grab(h,head){if(h.vel.length()>1.5)return;const near=SLOTS.map((_,i)=>i).find(i=>slotPos(i,head).distanceTo(h.target)<.2),stored=props.find(p=>p.slot!==null&&p.slot===near);
  const hit=stored?null:world.projectPoint(h.pos,true,undefined,groups(4,0xfff3),h.col,pbody),o=hit&&owner.get(hit.collider.handle);let body=stored?.body,n=null,p=stored||o?.p;
  if(!stored){if(!hit||V().copy(hit.point).distanceTo(h.pos)>.12&&!hit.isInside)return pull(h);
-  if(o?.n){n=o.n;const i=Math.max(0,o.i??nearest(n,h.pos,1));body=ragdoll(n).parts[i].body}else if(o)body=o.p.body;else{h.hold={at:h.target.clone()};buzz(h,.4,40);return}}
+  if(o?.n){n=o.n;const i=Math.max(0,o.i??nearest(n,h.pos,1)),r=ragdoll(n);r.sleeping=false;r.still=0;n.parts.forEach(p=>p.body.wakeUp());body=r.parts[i].body}else if(o)body=o.p.body;else{h.hold={at:h.target.clone()};buzz(h,.4,40);return}}
  if(p)p.slot=null;const iq=h.q.clone().invert(),q=Q().copy(body.rotation()),off=p?.kind=='gun'?V():V().copy(body.translation()).sub(h.target).applyQuaternion(iq);
  h.hold={body,p,n,off,rel:p?.kind=='gun'?iq.clone().multiply(h.ray.getWorldQuaternion(Q())):iq.multiply(q)};
  if(n)h.hold.joint=world.createImpulseJoint(RAPIER.JointData.spherical(V(),V().copy(h.pos).sub(body.translation()).applyQuaternion(Q().copy(body.rotation()).invert())),h.b,body,true);h.col.setSensor(true);if(p)p.col.setCollisionGroups(groups(2,0xfffb));buzz(h,.5,40)}
 function release(h,head){const d=h.hold;h.hold=null;h.col.setSensor(false);if(d?.joint)world.removeImpulseJoint(d.joint,true);if(!d?.body)return;if(d.p){d.p.col.setCollisionGroups(groups(2,65535));if(head){const i=SLOTS.findIndex((_,i)=>slotPos(i,head).distanceTo(h.target)<.2);if(i>=0&&!props.some(p=>p.slot===i))d.p.slot=i}}}
 function drive(h){const t=h.pos.copy(h.b.translation()),d=h.target.clone().sub(t);if(d.length()>.8&&h.hold?.joint)release(h);if(d.length()>.8||h.hold?.at){h.b.setTranslation(h.target,true);h.b.setLinvel(V(),true);h.pos.copy(h.target)}else{const v=V().copy(h.b.linvel()),dv=d.multiplyScalar(.6/(H*slow)).add(h.tv).sub(v).clampLength(0,400/2*H/slow);h.b.setLinvel(v.add(dv),true)}
  const o=h.hold;if(!o?.body||o.n)return;const b=o.body,m=b.mass(),goal=h.target.clone().add(o.off.clone().applyQuaternion(h.q)),v=V().copy(b.linvel());
- const f=goal.sub(b.translation()).multiplyScalar(600*m).addScaledVector(v,-40*m);f.y+=m*9.81/hands.filter(x=>x.hold?.body===b).length;b.applyImpulse(f.clampLength(0,450).multiplyScalar(H*slow),true);
- if(o.n)return;const e=h.q.clone().multiply(o.rel).multiply(Q().copy(b.rotation()).invert());if(e.w<0){e.x*=-1;e.y*=-1;e.z*=-1}
- const w=V(e.x,e.y,e.z).multiplyScalar(80).sub(b.angvel().multiplyScalar(12)),I=Math.max(.01,m*.03);b.applyTorqueImpulse(w.multiplyScalar(I).clampLength(0,120*H*slow),true)}
+ const f=goal.sub(b.translation()).multiplyScalar(600*m).addScaledVector(v,-40*m);f.y+=m*9.81/hands.filter(x=>x.hold?.body===b).length;b.applyImpulse(f.clampLength(0,Math.max(450,m*18)).multiplyScalar(H*slow),true);
+ if(o.n)return;const e=h.q.clone().multiply(o.rel).multiply(Q().copy(b.rotation()).invert());if(e.w<0){e.x*=-1;e.y*=-1;e.z*=-1;e.w*=-1}
+ const angle=2*Math.acos(clamp(e.w,-1,1)),axis=V(e.x,e.y,e.z),w=axis.lengthSq()>.000001?axis.normalize().multiplyScalar(Math.min(16,angle/(H*slow))):V();b.setAngvel(w,true)}
 // input
 const keys={};let drag=false,fire=false;
 onkeydown=e=>{keys[e.code]=true;if(e.code=='KeyX'){type=(type+1)%7;relabel()}};onkeyup=e=>keys[e.code]=false;
